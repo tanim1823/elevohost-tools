@@ -1,27 +1,55 @@
 #!/usr/bin/env bash
-# vps-netfix.sh - add "on-link: true" to netplan routes whose gateway is outside the subnet.
-# Target: Ubuntu with netplan. Run as root.
+# =====================================================================
+#  ElevoHost - VPS Network Fix          https://elevohost.com
+#  Adds "on-link: true" to netplan and restores the default route.
+#  Target: Ubuntu with netplan. Run as root.
 #
-# Run on the broken VPS from the VNC console (one line):
+#  Run on the broken VPS from the VNC console (one line):
+
 # ip r add default via $(grep -ohP 'via: \K.*' /etc/netplan/*) dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
-#
-# The first part brings the network up so the script can be downloaded.
-# The gateway is read from the netplan config automatically.
-# After "OK: network is working", reboot and check with: ip route
+
+
+#  After "NETWORK IS ONLINE", reboot and check with: ip route
+# =====================================================================
+
+# Plain ASCII and basic ANSI colors, so it renders on the VNC console
+R=$'\e[1;31m' G=$'\e[1;32m' Y=$'\e[1;33m' C=$'\e[1;36m' W=$'\e[1;37m' N=$'\e[0m'
+LINE="  ------------------------------------------------------------"
+
+banner() {
+    printf '\e[2J\e[H%s' "$C"
+    cat <<'ART'
+   _____ _                 _   _           _   
+  | ____| | _____   _____ | | | | ___  ___| |_ 
+  |  _| | |/ _ \ \ / / _ \| |_| |/ _ \/ __| __|
+  | |___| |  __/\ V / (_) |  _  | (_) \__ \ |_ 
+  |_____|_|\___| \_/ \___/|_| |_|\___/|___/\__|
+ART
+    printf '%s  VPS Network Fix%s                              elevohost.com\n' "$W" "$N"
+    echo "$LINE"
+}
+step() { printf '  %s[%s/4]%s %-44s' "$C" "$1" "$N" "$2"; }
+ok()   { printf '%s[ %s ]%s\n' "$G" "${1:-OK}" "$N"; }
+skip() { printf '%s[ %s ]%s\n' "$Y" "$1" "$N"; }
+die()  { printf '%s[ FAIL ]%s\n\n  %s%s%s\n' "$R" "$N" "$R" "$1" "$N"; }
+row()  { printf '  %-12s: %s%s%s\n' "$1" "$W" "$2" "$N"; }
 
 main() {
     set -u
     local dir="${NETPLAN_DIR:-/etc/netplan}"
     local cloud="${CLOUD_DIR:-/etc/cloud/cloud.cfg.d}"
     local backup="${BACKUP_ROOT:-/root}/netplan-backup-$(date +%Y%m%d-%H%M%S)"
-    local changed=0 found=0 f
+    local changed=0 found=0 f out gw iface addr ms
 
-    [ "${SKIP_ROOT_CHECK:-0}" = 1 ] || [ "$(id -u)" -eq 0 ] || { echo "ERROR: run as root"; return 1; }
-    command -v netplan >/dev/null || { echo "ERROR: netplan not found (Ubuntu only)"; return 1; }
+    banner
+    [ "${SKIP_ROOT_CHECK:-0}" = 1 ] || [ "$(id -u)" -eq 0 ] || { die "Please run as root."; return 1; }
+    command -v netplan >/dev/null || { die "netplan not found (Ubuntu only)."; return 1; }
 
-    mkdir -p "$backup" && cp "$dir"/*.yaml "$backup"/ || { echo "ERROR: backup failed"; return 1; }
-    echo "Backup: $backup"
+    step 1 "Backing up network config"
+    mkdir -p "$backup" && cp "$dir"/*.yaml "$backup"/ || { die "Backup failed."; return 1; }
+    ok
 
+    step 2 "Applying on-link fix"
     for f in "$dir"/*.yaml; do
         grep -Eq '^ *(- )?via:' "$f" || continue
         found=1
@@ -29,42 +57,51 @@ main() {
         sed -i -e 's/^\( *\)via:.*/&\n\1on-link: true/' \
                -e 's/^\( *\)- via:.*/&\n\1  on-link: true/' "$f"
         changed=1
-        echo "Updated: $f"
     done
-
-    [ "$found" -eq 1 ] || { echo "ERROR: no 'via:' line found, nothing changed"; return 1; }
-
-    if ! netplan generate; then
+    [ "$found" -eq 1 ] || { die "No 'via:' line found, nothing changed."; return 1; }
+    if ! out=$(netplan generate 2>&1); then
         cp "$backup"/*.yaml "$dir"/
-        echo "ERROR: invalid config, backup restored"
+        die "Invalid config, backup restored."
+        echo "$out"
         return 1
     fi
-
     # Stop cloud-init from overwriting the fix on reboot
     [ -d "$cloud" ] && echo 'network: {config: disabled}' > "$cloud/99-disable-network-config.cfg"
+    if [ "$changed" -eq 1 ]; then ok; else skip "ALREADY SET"; fi
 
-    [ "$changed" -eq 1 ] || echo "on-link already present"
-    netplan apply
+    step 3 "Restarting network"
+    out=$(netplan apply 2>&1) || { die "netplan apply failed."; echo "$out"; return 1; }
     sleep 3
-
     # netplan apply can leave the server without a default route, so add it back
     if ! ip route | grep -q '^default'; then
-        local gw iface
         gw=$(awk '/via:/{print $NF; exit}' "$dir"/*.yaml)
         iface=$(ip -4 -o addr show scope global | awk '{print $2; exit}')
-        ip route replace default via "$gw" dev "$iface" onlink && echo "Default route restored via $gw ($iface)"
+        ip route replace default via "$gw" dev "$iface" onlink || { die "Could not add default route."; return 1; }
         sleep 2
     fi
+    ok
 
-    if ping -c 3 -W 2 8.8.8.8; then
-        echo "OK: network is working"
-    else
-        echo "FAILED: send a screenshot of the output below"
+    step 4 "Testing internet connection"
+    if ! out=$(ping -c 3 -W 2 8.8.8.8 2>&1); then
+        die "Network is still down. Send a screenshot of this screen."
         ip -4 -br a
         ip route
         cat "$dir"/*.yaml
         return 1
     fi
+    ok
+
+    gw=$(ip route | awk '/^default/{print $3; exit}')
+    addr=$(ip -4 -o addr show scope global | awk '{print $4; exit}')
+    ms=$(echo "$out" | awk -F/ '/^(rtt|round-trip)/{print $5}')
+    echo "$LINE"
+    row "Hostname"   "$(hostname)"
+    row "IP Address" "${addr:-unknown}"
+    row "Gateway"    "${gw:-unknown}"
+    row "Ping"       "${ms:-?} ms"
+    row "Backup"     "$backup"
+    echo "$LINE"
+    printf '  %sNETWORK IS ONLINE%s - you can connect with SSH now.\n\n' "$G" "$N"
 }
 
 main "$@"
