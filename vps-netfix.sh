@@ -3,10 +3,10 @@
 # Target: Ubuntu with netplan. Run as root.
 #
 # Run on the broken VPS from the VNC console (one line):
-# ip r add default via 161.248.201.1 dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
+# ip r add default via $(grep -ohP 'via: \K.*' /etc/netplan/*) dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
 #
 # The first part brings the network up so the script can be downloaded.
-# Change the gateway (161.248.201.1) for a different IP range.
+# The gateway is read from the netplan config automatically.
 # After "OK: network is working", reboot and check with: ip route
 
 main() {
