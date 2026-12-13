@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # vps-netfix.sh - add "on-link: true" to netplan routes whose gateway is outside the subnet.
 # Target: Ubuntu with netplan. Run as root.
+#
+# Run on the broken VPS from the VNC console (one line):
+# ip r add default via 161.248.201.1 dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
+#
+# The first part brings the network up so the script can be downloaded.
+# Change the gateway (161.248.201.1) for a different IP range.
+# After "OK: network is working", reboot and check with: ip route
 
 main() {
     set -u
@@ -39,6 +46,15 @@ main() {
     [ "$changed" -eq 1 ] || echo "on-link already present"
     netplan apply
     sleep 3
+
+    # netplan apply can leave the server without a default route, so add it back
+    if ! ip route | grep -q '^default'; then
+        local gw iface
+        gw=$(awk '/via:/{print $NF; exit}' "$dir"/*.yaml)
+        iface=$(ip -4 -o addr show scope global | awk '{print $2; exit}')
+        ip route replace default via "$gw" dev "$iface" onlink && echo "Default route restored via $gw ($iface)"
+        sleep 2
+    fi
 
     if ping -c 3 -W 2 8.8.8.8; then
         echo "OK: network is working"
