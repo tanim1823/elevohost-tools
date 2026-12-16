@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # =====================================================================
 #  ElevoHost - VPS Network Fix          https://elevohost.com
-#  Adds "on-link: true" to netplan and restores the default route.
-#  Target: Ubuntu with netplan. Run as root.
+#  Adds an on-link default route (netplan or ifupdown) and restores it.
+#  Target: Ubuntu / Debian. Run as root.
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-# ip r add default via $(grep -ohP 'via: \K.*' /etc/netplan/*) dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
+# ip r add default via $(grep -ohP '(via:|gateway)\s+\K[0-9.]+' /etc/netplan/* /etc/network/interfaces 2>/dev/null|head -1) dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
 
 
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
@@ -34,16 +34,79 @@ skip() { printf '%s[ %s ]%s\n' "$Y" "$1" "$N"; }
 die()  { printf '%s[ FAIL ]%s\n\n  %s%s%s\n' "$R" "$N" "$R" "$1" "$N"; }
 row()  { printf '  %-12s: %s%s%s\n' "$1" "$W" "$2" "$N"; }
 
+test_net() {
+    local out gw addr ms
+    step 4 "Testing internet connection"
+    if ! out=$(ping -c 3 -W 2 8.8.8.8 2>&1); then
+        die "Network is still down. Send a screenshot of this screen."
+        ip -4 -br a
+        ip route
+        cat "$@"
+        return 1
+    fi
+    ok
+
+    gw=$(ip route | awk '/^default/{print $3; exit}')
+    addr=$(ip -4 -o addr show scope global | awk '{print $4; exit}')
+    ms=$(echo "$out" | awk -F/ '/^(rtt|round-trip)/{print $5}')
+    echo "$LINE"
+    row "Hostname"   "$(hostname)"
+    row "IP Address" "${addr:-unknown}"
+    row "Gateway"    "${gw:-unknown}"
+    row "Ping"       "${ms:-?} ms"
+    row "Backup"     "$backup"
+    echo "$LINE"
+    printf '  %sNETWORK IS ONLINE%s - you can connect with SSH now.\n\n' "$G" "$N"
+}
+
+# Ubuntu/Debian without netplan: /etc/network/interfaces
+fix_ifupdown() {
+    local file="$1" iface gw
+
+    step 1 "Backing up network config"
+    mkdir -p "$backup" && cp "$file" "$backup"/interfaces || { die "Backup failed."; return 1; }
+    ok
+
+    step 2 "Applying on-link fix"
+    # first IPv4 gateway and the interface it belongs to
+    read -r iface gw <<<"$(awk '$1=="iface"{i=($3=="inet")?$2:""}
+        $1=="gateway" && i!="" && $2~/^[0-9.]+$/{print i, $2; exit}' "$file")"
+    [ -n "${gw:-}" ] || { die "No 'gateway' line found, nothing changed."; return 1; }
+    if grep -Eq "^[[:space:]]*post-up .*default via $gw .*onlink" "$file"; then
+        skip "ALREADY SET"
+    else
+        awk -v i="$iface" -v g="$gw" '{print}
+            $1=="iface"{cur=($3=="inet")?$2:""}
+            !done && $1=="gateway" && cur==i && $2==g {
+                print "    post-up ip route replace default via " g " dev " i " onlink || true"; done=1}' \
+            "$backup"/interfaces > "$file" || { cp "$backup"/interfaces "$file"; die "Edit failed, backup restored."; return 1; }
+        ok
+    fi
+    [ -d "$cloud" ] && echo 'network: {config: disabled}' > "$cloud/99-disable-network-config.cfg"
+
+    # no service restart: just set the live route
+    step 3 "Setting default route"
+    ip route replace default via "$gw" dev "$iface" onlink || { die "Could not add default route."; return 1; }
+    ok
+
+    test_net "$file"
+}
+
 main() {
     set -u
     local dir="${NETPLAN_DIR:-/etc/netplan}"
     local cloud="${CLOUD_DIR:-/etc/cloud/cloud.cfg.d}"
     local backup="${BACKUP_ROOT:-/root}/netplan-backup-$(date +%Y%m%d-%H%M%S)"
-    local changed=0 found=0 f out gw iface addr ms
+    local changed=0 found=0 f out gw iface
+    local ifaces="${IFACES_FILE:-/etc/network/interfaces}"
 
     banner
     [ "${SKIP_ROOT_CHECK:-0}" = 1 ] || [ "$(id -u)" -eq 0 ] || { die "Please run as root."; return 1; }
-    command -v netplan >/dev/null || { die "netplan not found (Ubuntu only)."; return 1; }
+    if ! command -v netplan >/dev/null; then
+        [ -f "$ifaces" ] || { die "Neither netplan nor $ifaces found."; return 1; }
+        fix_ifupdown "$ifaces"
+        return
+    fi
 
     step 1 "Backing up network config"
     mkdir -p "$backup" && cp "$dir"/*.yaml "$backup"/ || { die "Backup failed."; return 1; }
@@ -81,27 +144,7 @@ main() {
     fi
     ok
 
-    step 4 "Testing internet connection"
-    if ! out=$(ping -c 3 -W 2 8.8.8.8 2>&1); then
-        die "Network is still down. Send a screenshot of this screen."
-        ip -4 -br a
-        ip route
-        cat "$dir"/*.yaml
-        return 1
-    fi
-    ok
-
-    gw=$(ip route | awk '/^default/{print $3; exit}')
-    addr=$(ip -4 -o addr show scope global | awk '{print $4; exit}')
-    ms=$(echo "$out" | awk -F/ '/^(rtt|round-trip)/{print $5}')
-    echo "$LINE"
-    row "Hostname"   "$(hostname)"
-    row "IP Address" "${addr:-unknown}"
-    row "Gateway"    "${gw:-unknown}"
-    row "Ping"       "${ms:-?} ms"
-    row "Backup"     "$backup"
-    echo "$LINE"
-    printf '  %sNETWORK IS ONLINE%s - you can connect with SSH now.\n\n' "$G" "$N"
+    test_net "$dir"/*.yaml
 }
 
 main "$@"
