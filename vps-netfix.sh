@@ -6,8 +6,7 @@
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-# ip r add default via $(grep -ohP '(via:|gateway)\s+\K[0-9.]+' /etc/netplan/* /etc/network/interfaces 2>/dev/null|head -1) dev eth0 onlink;curl -sL https://github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
-
+# ip r a 0/0 via $(grep -shoP '(via:|way) \K.*' /etc/net*/*) dev eth0 onlink;curl -L github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
 
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
 # =====================================================================
