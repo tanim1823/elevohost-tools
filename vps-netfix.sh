@@ -7,9 +7,7 @@
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-#  ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*,sys*/n*}/*|head -1) dev eth0 onlink;curl -L tinyurl.com/uzwan5nf|bash
-
-
+# ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*/*,sys*/n*/if*}|head -1) dev eth0 onlink;curl -L github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
 
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
 # =====================================================================
@@ -40,7 +38,7 @@ fi
 BG_G=$'\e[1;30;42m' BG_R=$'\e[1;37;41m' BG_Y=$'\e[1;30;43m'
 
 if [ "$FANCY" = 1 ]; then
-    S_OK='✔' S_FAIL='✖' S_SKIP='●' S_NEXT='›' DOT='·' BF='█' BE='░' BL_='' BR_=''
+    S_OK='✔' S_FAIL='✖' S_SKIP='●' S_NEXT='›' DOT='·' BF='━' BE='─' BL_='' BR_=''
     FR=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
     TL='╭' TR='╮' BL='╰' BR='╯' H='─' V='│' ML='├' MR='┤'
 else
