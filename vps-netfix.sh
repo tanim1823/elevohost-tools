@@ -7,7 +7,10 @@
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-# ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*,sys*/n*}/*|head -1) dev eth0 onlink;curl -L tinyurl.com/uzwan5nf|bash
+#  ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*,sys*/n*}/*|head -1) dev eth0 onlink;curl -L tinyurl.com/uzwan5nf|bash
+
+
+
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
 # =====================================================================
 
@@ -37,7 +40,7 @@ fi
 BG_G=$'\e[1;30;42m' BG_R=$'\e[1;37;41m' BG_Y=$'\e[1;30;43m'
 
 if [ "$FANCY" = 1 ]; then
-    S_OK='✔' S_FAIL='✖' S_SKIP='●' S_NEXT='›' DOT='·' BF='▰' BE='▱' BL_='' BR_=''
+    S_OK='✔' S_FAIL='✖' S_SKIP='●' S_NEXT='›' DOT='·' BF='█' BE='░' BL_='' BR_=''
     FR=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
     TL='╭' TR='╮' BL='╰' BR='╯' H='─' V='│' ML='├' MR='┤'
 else
@@ -161,7 +164,7 @@ box_row() {
 }
 
 test_net() {
-    local out gw addr ms rcv
+    local out gw addr ms rcv bk
     step 4 "Testing internet connection"
     if ! out=$(ping -c 3 -W 2 8.8.8.8 2>&1); then
         die "Network is still down. Send a screenshot of this screen."
@@ -180,6 +183,14 @@ test_net() {
     addr=$(ip -4 -o addr show scope global | awk '{print $4; exit}')
     ms=$(echo "$out" | awk -F/ '/^(rtt|round-trip)/{print $5}')
     rcv=$(echo "$out" | awk '/packets transmitted/{print $4 "/" $1}')
+    # The backup is only needed if something went wrong: remove it on success
+    # (set KEEP_BACKUP=1 to keep it). On any failure it is always kept.
+    bk=$backup
+    if [ "${KEEP_BACKUP:-0}" != 1 ]; then
+        case "$backup" in
+            */netfix-backup-*) rm -rf -- "$backup" && bk="removed (not needed)" ;;
+        esac
+    fi
     echo
     EDGE=$GOOD
     box_edge "$TL" "$TR"
@@ -190,7 +201,7 @@ test_net() {
     box_row "IP Address" "${addr:-unknown}"
     box_row "Gateway"   "${gw:-unknown}"
     box_row "Latency"   "${ms:-?} ms  (${rcv:-?} replies)"
-    box_row "Backup"    "$backup"
+    box_row "Backup"    "$bk"
     box_row "Took"      "${SECONDS}s"
     box_edge "$ML" "$MR"
     box_line "$S_NEXT reboot, then check: ip route" "${WARN}${S_NEXT}${N} ${TXT}reboot${N}${DIM}, then check:${N} ${TXT}ip route${N}"
