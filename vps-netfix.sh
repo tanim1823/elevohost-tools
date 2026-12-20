@@ -7,7 +7,7 @@
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-# ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*/*,sys*/n*/if*}|head -1) dev eth0 onlink;curl -L github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
+# ip r a 0/0 via $(grep -shoP '(via:|way|Y=)\W*\K[\d.]+' /etc/{net*,sys*/n*}/*|head -1) dev eth0 onlink;curl -L tinyurl.com/uzwan5nf|bash
 
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
 # =====================================================================
