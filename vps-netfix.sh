@@ -33,7 +33,7 @@ if [ "$C256" = 1 ]; then
 else
     ACC=$'\e[1;36m' GOOD=$'\e[1;32m' WARN=$'\e[1;33m' BAD=$'\e[1;31m'
     DIM=$'\e[1;30m' TXT=$'\e[1;37m'
-    GRAD=($'\e[1;36m' $'\e[1;36m' $'\e[1;34m' $'\e[1;34m' $'\e[1;35m')
+    GRAD=($'\e[1;36m' $'\e[1;36m' $'\e[1;36m' $'\e[1;35m' $'\e[1;35m')
 fi
 BG_G=$'\e[1;30;42m' BG_R=$'\e[1;37;41m' BG_Y=$'\e[1;30;43m'
 
@@ -133,9 +133,9 @@ finish() {
     if [ "$FANCY" = 1 ]; then
         printf '%s%s %s%s %s%s%s\n' "$col" "$sym" "$txt" "$N" "$DIM" "$el" "$N"
     else
-        case $1 in ok) printf '%s %-6s%s\n' "$BG_G" "OK" "$N" ;;
-            skip) printf '%s %-6s%s %s%s%s\n' "$BG_Y" "SKIP" "$N" "$WARN" "$txt" "$N" ;;
-            *) printf '%s %-6s%s\n' "$BG_R" "FAIL" "$N" ;; esac
+        case $1 in ok) printf '%s[  OK  ]%s\n' "$GOOD" "$N" ;;
+            skip) printf '%s[ SKIP ]%s %s%s%s\n' "$WARN" "$N" "$WARN" "$txt" "$N" ;;
+            *) printf '%s[ FAIL ]%s\n' "$BAD" "$N" ;; esac
     fi
 }
 ok()   { finish ok "${1:-}"; }
