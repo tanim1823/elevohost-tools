@@ -2,11 +2,12 @@
 # =====================================================================
 #  ElevoHost - VPS Network Fix          https://elevohost.com
 #  Adds an on-link default route (netplan or ifupdown) and restores it.
-#  Target: Ubuntu / Debian. Run as root.
+#  Target: Ubuntu / Debian (netplan, ifupdown) and AlmaLinux / Rocky / CentOS
+#  (NetworkManager, ifcfg). Run as root.
 #
 #  Run on the broken VPS from the VNC console (one line):
 
-# ip r a 0/0 via $(grep -shoP '(via:|way) \K.*' /etc/net*/*) dev eth0 onlink;curl -L github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
+# ip r a 0/0 via $(grep -shoP '(via:|gateway4?:?|GATEWAY=)\W*\K[0-9.]+' /etc/net*/* /etc/sysconfig/network-scripts/ifcfg-*|head -1) dev eth0 onlink;curl -L github.com/tanim1823/elevohost-tools/raw/main/vps-netfix.sh|bash
 
 #  After "NETWORK IS ONLINE", reboot and check with: ip route
 # =====================================================================
@@ -91,6 +92,65 @@ fix_ifupdown() {
     test_net "$file"
 }
 
+# RHEL family (AlmaLinux/Rocky/CentOS): NetworkManager or ifcfg files
+find_gw() {
+    local g="${GW:-}" f
+    [ -n "$g" ] && { echo "$g"; return; }
+    if command -v nmcli >/dev/null; then
+        g=$(nmcli -t -f NAME con show 2>/dev/null | while IFS= read -r c; do
+                nmcli -g ipv4.gateway con show "$c" 2>/dev/null; done | grep -E '^[0-9.]+$' | head -1)
+        [ -n "$g" ] && { echo "$g"; return; }
+    fi
+    g=$(grep -shE '^GATEWAY=' /etc/sysconfig/network-scripts/ifcfg-* /etc/sysconfig/network 2>/dev/null | head -1 | cut -d= -f2 | tr -d "\"'")
+    [ -n "$g" ] && { echo "$g"; return; }
+    # NetworkManager keyfile: gateway=1.2.3.4  or  address1=ip/24,gw
+    g=$(grep -shE '^gateway=' /etc/NetworkManager/system-connections/* 2>/dev/null | head -1 | cut -d= -f2)
+    [ -z "$g" ] && g=$(grep -shE '^address1=' /etc/NetworkManager/system-connections/* 2>/dev/null | head -1 | awk -F, '{print $2}')
+    [ -n "$g" ] && { echo "$g"; return; }
+    g=$(grep -shE '^Gateway=' /etc/systemd/network/*.network 2>/dev/null | head -1 | cut -d= -f2)
+    [ -n "$g" ] && { echo "$g"; return; }
+    ip route 2>/dev/null | awk '/^default/{print $3; exit}'
+}
+
+fix_rhel() {
+    local iface gw con
+    step 1 "Backing up network config"
+    mkdir -p "$backup" || { die "Backup failed."; return 1; }
+    [ -d /etc/sysconfig/network-scripts ] && cp -a /etc/sysconfig/network-scripts "$backup"/ 2>/dev/null
+    [ -d /etc/NetworkManager/system-connections ] && cp -a /etc/NetworkManager/system-connections "$backup"/ 2>/dev/null
+    ok
+
+    step 2 "Applying on-link fix"
+    gw=$(find_gw)
+    iface=$(ip -o link | awk -F': ' '$2!="lo"{sub(/@.*/,"",$2); print $2; exit}')
+    [ -n "$gw" ]    || { die "Gateway not found. Run: GW=x.x.x.x bash vps-netfix.sh"; return 1; }
+    [ -n "$iface" ] || { die "No network interface found."; return 1; }
+
+    if command -v nmcli >/dev/null && systemctl is-active --quiet NetworkManager; then
+        con=$(nmcli -t -f NAME,DEVICE con show | awk -F: -v i="$iface" '$2==i{print $1; exit}')
+        [ -z "$con" ] && con=$(nmcli -t -f NAME,TYPE con show | awk -F: '$2~/ethernet/{print $1; exit}')
+        [ -n "$con" ] || { die "No NetworkManager connection found."; return 1; }
+        # host route to the gateway first, then the gateway itself
+        if ! nmcli -g ipv4.routes con show "$con" | grep -q "$gw/32"; then
+            nmcli con mod "$con" +ipv4.routes "$gw/32" || { die "nmcli modify failed."; return 1; }
+        fi
+        nmcli con mod "$con" ipv4.gateway "$gw" || { die "nmcli modify failed."; return 1; }
+    elif [ -d /etc/sysconfig/network-scripts ]; then
+        printf '%s dev %s\ndefault via %s dev %s onlink\n' "$gw" "$iface" "$gw" "$iface" \
+            > "/etc/sysconfig/network-scripts/route-$iface"
+    else
+        die "Found no supported network manager (NetworkManager/ifcfg)."; return 1
+    fi
+    ok
+
+    step 3 "Setting default route"
+    ip route replace "$gw" dev "$iface" 2>/dev/null
+    ip route replace default via "$gw" dev "$iface" onlink || { die "Could not add default route."; return 1; }
+    ok
+
+    test_net /etc/resolv.conf
+}
+
 main() {
     set -u
     local dir="${NETPLAN_DIR:-/etc/netplan}"
@@ -102,8 +162,11 @@ main() {
     banner
     [ "${SKIP_ROOT_CHECK:-0}" = 1 ] || [ "$(id -u)" -eq 0 ] || { die "Please run as root."; return 1; }
     if ! command -v netplan >/dev/null; then
-        [ -f "$ifaces" ] || { die "Neither netplan nor $ifaces found."; return 1; }
-        fix_ifupdown "$ifaces"
+        if [ -f "$ifaces" ]; then
+            fix_ifupdown "$ifaces"
+        else
+            fix_rhel
+        fi
         return
     fi
 
